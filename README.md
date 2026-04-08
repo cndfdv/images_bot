@@ -1,491 +1,252 @@
 # Image Bot
 
-Telegram-бот на `aiogram` с двумя режимами:
+Telegram-бот для генерации и редактирования изображений через Flux.2 Klein.
 
-- генерация изображения по тексту
-- редактирование изображения по фото и тексту
+- Генерация по текстовому промпту
+- Редактирование по фото + текстовой инструкции
+- Поддержка GGUF-квантования для экономии VRAM
+- Асинхронный, на aiogram 3 + diffusers
+- Логирование запросов в SQLite
+- Docker + GPU из коробки
 
-Текущая версия заточена под `FLUX.2-klein` и квантованные GGUF-веса из:
+## Требования
 
-- базовая модель: `black-forest-labs/FLUX.2-klein-9B`
-- GGUF-трансформер: `unsloth/FLUX.2-klein-9B-GGUF`
+- Docker + Docker Compose
+- NVIDIA GPU с установленным драйвером
+- `nvidia-container-toolkit` (чтобы Docker видел GPU)
 
-Бот асинхронный, хранит запросы пользователей в SQLite, запускается через Docker и умеет работать на GPU.
-
-## Что умеет
-
-- красивый `/start`
-- понятный `/help`
-- кнопки `Генерация фото` и `Редактирование фото`
-- генерация принимает только текст
-- редактирование принимает фото и текст в любом порядке
-- модель грузится один раз и остается в памяти процесса
-- квантование переключается через `.env`
-- запросы пользователей сохраняются в SQLite
-- контейнер имеет `healthcheck`
-
-## Как это устроено
-
-Бот использует один `Flux2KleinPipeline`:
-
-- для генерации: только `prompt`
-- для редактирования: `prompt + image`
-
-При этом сам pipeline берется из официальной модели `black-forest-labs/FLUX.2-klein-9B`, а трансформер подменяется на GGUF-файл из `unsloth/FLUX.2-klein-9B-GGUF`.
-
-Это важно, потому что уровень квантования меняется не названием основной модели, а файлом `GGUF_FILENAME`.
-
-## Стек
-
-- Python 3.12
-- aiogram 3
-- diffusers
-- transformers
-- torch
-- gguf
-- aiohttp
-- aiosqlite
-
-## Структура проекта
-
-```text
-app/
-  bot.py
-  config.py
-  image_service.py
-  keyboards.py
-  states.py
-  storage.py
-  texts.py
-scripts/
-  show_requests.py
-Dockerfile
-docker-compose.yml
-requirements.txt
-README.md
-```
-
-## Требования к машине
-
-Для запуска через Docker на GPU нужно:
-
-- установленный Docker
-- установленный драйвер NVIDIA
-- установленный `nvidia-container-toolkit`
-- рабочая команда `nvidia-smi` на хосте
-
-Быстрая проверка на хосте:
+Проверка:
 
 ```bash
 nvidia-smi
-docker --version
-docker info | grep -i runtime
+docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
 ```
 
-Если `docker` не видит NVIDIA runtime, контейнер GPU не поднимется как надо.
+Если второй команде не удалось увидеть GPU — нужно установить или настроить `nvidia-container-toolkit`.
 
 ## Быстрый старт
 
-### 1. Создай Telegram-бота
+### 1. Создай бота в Telegram
 
-Через `@BotFather`:
+Через [@BotFather](https://t.me/BotFather): создай бота и скопируй токен.
 
-- создай бота
-- получи токен
-- вставь токен в `.env`
+### 2. Настрой `.env`
 
-### 2. Создай `.env`
-
-Минимальный рабочий пример под `4060 Ti 16GB`:
-
-```env
-BOT_TOKEN=your_telegram_bot_token
-BOT_PARSE_MODE=HTML
-
-LOG_DB_PATH=data/requests.db
-LOG_LEVEL=INFO
-
-HEALTHCHECK_HOST=0.0.0.0
-HEALTHCHECK_PORT=8080
-
-MODEL_ID=black-forest-labs/FLUX.2-klein-9B
-MODEL_BACKEND=flux2_klein_gguf
-GGUF_REPO_ID=unsloth/FLUX.2-klein-9B-GGUF
-GGUF_FILENAME=flux-2-klein-9b-Q4_K_M.gguf
-
-MODEL_DTYPE=bf16
-MODEL_DEVICE=cuda
-
-ENABLE_MODEL_CPU_OFFLOAD=false
-ENABLE_ATTENTION_SLICING=false
-ENABLE_VAE_SLICING=false
-ENABLE_VAE_TILING=false
-ENABLE_XFORMERS=false
-
-MAX_CONCURRENT_INFERENCES=1
-
-DEFAULT_WIDTH=1024
-DEFAULT_HEIGHT=1024
-DEFAULT_NUM_INFERENCE_STEPS=4
-DEFAULT_GUIDANCE_SCALE=4.0
-DEFAULT_EDIT_STRENGTH=0.75
-DEFAULT_SEED=0
+```bash
+cp .env.example .env
 ```
 
-### 3. Собери и подними контейнер
+Открой `.env` и вставь токен в `BOT_TOKEN`.
+
+### 3. Запусти
 
 ```bash
 docker compose up -d --build
 ```
 
-### 4. Посмотри логи
+Первый запуск будет долгим — скачиваются веса модели (~6 GB для Q4_K_M). Последующие запуски используют кэш Hugging Face.
+
+### 4. Проверь
 
 ```bash
+# Логи
 docker compose logs -f
-```
 
-### 5. Проверь, что контейнер видит GPU
+# Healthcheck
+curl http://localhost:8080/health
 
-```bash
+# GPU внутри контейнера
 docker compose exec image-bot python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
-Ожидаемо должно быть что-то вроде:
+### 5. Открой бота в Telegram
 
-```text
-True NVIDIA GeForce RTX 4060 Ti
-```
+Отправь `/start`, выбери режим кнопкой и отправь промпт.
 
-### 6. Проверь healthcheck
+## Как работает бот
 
-```bash
-curl http://localhost:8080/health
-```
+Два режима, переключаются кнопками:
 
-Ожидаемый ответ:
+**Генерация** — отправляешь текст, получаешь картинку. Модель создаёт изображение с нуля по промпту.
 
-```json
-{"status":"ok"}
-```
+**Редактирование** — отправляешь фото + текст (в любом порядке или одним сообщением с подписью). Модель использует фото как референс и генерирует новое изображение на его основе с учётом инструкции.
 
-## Первый тест бота
+Оба режима используют один и тот же `Flux2KleinPipeline` — Flux.2 Klein принимает параметр `image` для редактирования нативно, без отдельного img2img пайплайна.
 
-После запуска:
+## Настройки `.env`
 
-1. отправь `/start`
-2. нажми `Генерация фото`
-3. отправь простой промпт:
+### Telegram и сервис
 
-```text
-A cat holding a sign that says hello world
-```
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `BOT_TOKEN` | — | **Обязательно.** Токен Telegram-бота от BotFather |
+| `BOT_PARSE_MODE` | `HTML` | Формат разметки сообщений бота (`HTML` или `Markdown`) |
+| `LOG_DB_PATH` | `data/requests.db` | Путь к SQLite-базе с логами запросов |
+| `LOG_LEVEL` | `INFO` | Уровень логирования (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `HEALTHCHECK_HOST` | `0.0.0.0` | Адрес HTTP-сервера healthcheck |
+| `HEALTHCHECK_PORT` | `8080` | Порт healthcheck |
 
-Для редактирования:
+### Модель и бэкенд
 
-1. нажми `Редактирование фото`
-2. отправь фото
-3. отправь инструкцию текстом
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `MODEL_ID` | — | Repo ID базовой модели на Hugging Face |
+| `MODEL_BACKEND` | `auto` | Бэкенд загрузки модели (см. ниже) |
+| `TEXT2IMAGE_MODEL_ID` | — | Отдельная модель для генерации. Если пусто — используется `MODEL_ID` |
+| `IMAGE2IMAGE_MODEL_ID` | — | Отдельная модель для редактирования. Если пусто — используется `MODEL_ID` |
+| `MODEL_REVISION` | — | Ревизия (ветка/тег/коммит) модели на Hugging Face |
+| `MODEL_VARIANT` | — | Вариант весов (например `fp16`) |
 
-Можно наоборот:
+#### Значения `MODEL_BACKEND`
 
-- сначала текст
-- потом фото
+- **`flux2_klein_gguf`** — Flux.2 Klein с квантованным GGUF-трансформером. Требует `GGUF_REPO_ID` и `GGUF_FILENAME`. Трансформер подгружается из GGUF-файла, остальные компоненты (VAE, text encoder) — из `MODEL_ID`.
+- **`flux2_klein`** — Flux.2 Klein без квантования (полные веса из `MODEL_ID`). Требует больше VRAM.
+- **`auto`** — Автоматический выбор через `AutoPipelineForText2Image` / `AutoPipelineForImage2Image` из diffusers. Подходит для любых моделей, поддерживаемых diffusers (Stable Diffusion, SDXL и т.д.).
 
-Или одним сообщением:
+#### Зачем `MODEL_ID` и `GGUF_REPO_ID` отдельно
 
-- фото с подписью
+При использовании GGUF-квантования модель собирается из двух источников:
 
-## Как менять квантование
+- **`MODEL_ID`** (`black-forest-labs/FLUX.2-klein-9B`) — отсюда берутся конфиг пайплайна, VAE, text encoder, scheduler и прочие компоненты
+- **`GGUF_REPO_ID`** + **`GGUF_FILENAME`** (`unsloth/FLUX.2-klein-9B-GGUF` / `flux-2-klein-9b-Q4_K_M.gguf`) — отсюда берётся только квантованный трансформер (самая тяжёлая часть модели)
 
-Квантование меняется только через `GGUF_FILENAME`.
+Это позволяет менять уровень квантования, не скачивая всю модель заново — достаточно указать другой `GGUF_FILENAME`.
 
-Примеры:
+### GGUF
 
-- `flux-2-klein-9b-Q3_K_M.gguf`
-- `flux-2-klein-9b-Q4_0.gguf`
-- `flux-2-klein-9b-Q4_K_M.gguf`
-- `flux-2-klein-9b-Q5_K_M.gguf`
-- `flux-2-klein-9b-Q6_K.gguf`
-- `flux-2-klein-9b-Q8_0.gguf`
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `GGUF_REPO_ID` | — | Repo ID с GGUF-файлами на Hugging Face |
+| `GGUF_FILENAME` | — | Имя конкретного GGUF-файла |
 
-Общее правило:
+Доступные файлы в `unsloth/FLUX.2-klein-9B-GGUF`:
 
-- чем ниже квантование, тем меньше VRAM
-- чем выше квантование, тем обычно лучше качество
-- на `4060 Ti 16GB` разумно начинать с `Q4_K_M`
+| Файл | Размер | Для кого |
+|---|---|---|
+| `flux-2-klein-9b-Q3_K_M.gguf` | ~4.5 GB | Мало VRAM, качество ниже |
+| `flux-2-klein-9b-Q4_0.gguf` | ~5.5 GB | Компромисс VRAM/качество |
+| `flux-2-klein-9b-Q4_K_M.gguf` | ~5.5 GB | Рекомендуемый старт для 16 GB |
+| `flux-2-klein-9b-Q5_K_M.gguf` | ~6.5 GB | Лучше качество, больше VRAM |
+| `flux-2-klein-9b-Q6_K.gguf` | ~7.5 GB | Хорошее качество |
+| `flux-2-klein-9b-Q8_0.gguf` | ~10 GB | Близко к оригиналу, нужно 24 GB |
 
-Если не влезает:
+### Устройство и оптимизация памяти
 
-- попробуй `Q4_0`
-- потом `Q3_K_M`
-- потом снижай размер картинки
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `MODEL_DTYPE` | `bf16` | Тип данных для вычислений. `bf16` — стандарт для современных GPU (30xx+). `fp16` — для старых карт без поддержки bfloat16 (20xx и ниже) |
+| `MODEL_DEVICE` | `cuda` | Устройство (`cuda` или `cpu`). На CPU будет очень медленно |
+| `ENABLE_MODEL_CPU_OFFLOAD` | `false` | Выгружает неактивные части модели из VRAM в RAM. Замедляет инференс, но позволяет запускать модели, которые не влезают в VRAM целиком |
+| `ENABLE_ATTENTION_SLICING` | `false` | Разбивает вычисление attention на части. Снижает пиковое потребление VRAM, немного замедляет |
+| `ENABLE_VAE_SLICING` | `false` | VAE обрабатывает изображение частями. Помогает при batch-генерации |
+| `ENABLE_VAE_TILING` | `false` | VAE обрабатывает изображение тайлами. Помогает при больших разрешениях (>1024) |
+| `ENABLE_XFORMERS` | `false` | Memory-efficient attention через xFormers. Требует установленный `xformers` |
 
-## Рекомендуемые пресеты
+### Параметры инференса
 
-### Preset 1: Осторожный старт для 16 GB
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `MAX_CONCURRENT_INFERENCES` | `1` | Максимум одновременных генераций. На одной GPU больше 1 обычно не имеет смысла |
+| `DEFAULT_WIDTH` | `1024` | Ширина генерируемого изображения в пикселях |
+| `DEFAULT_HEIGHT` | `1024` | Высота генерируемого изображения в пикселях |
+| `DEFAULT_NUM_INFERENCE_STEPS` | `4` | Количество шагов денойзинга. Flux.2 Klein оптимизирован под 4 шага. Больше шагов — не обязательно лучше для этой модели |
+| `DEFAULT_GUIDANCE_SCALE` | `4.0` | Насколько сильно модель следует промпту. Выше — ближе к тексту, но может быть менее натурально. Для Klein рекомендуется 4.0 |
+| `DEFAULT_EDIT_STRENGTH` | `0.75` | Сила изменения при редактировании (0.0–1.0). Используется только с бэкендом `auto`. Flux.2 Klein не использует этот параметр — у него своя логика работы с референсным изображением |
+| `DEFAULT_SEED` | — | Сид генератора для воспроизводимых результатов. Если пусто или не задан — каждая генерация будет случайной |
 
-```env
-GGUF_FILENAME=flux-2-klein-9b-Q4_0.gguf
-DEFAULT_WIDTH=768
-DEFAULT_HEIGHT=768
-DEFAULT_NUM_INFERENCE_STEPS=4
-DEFAULT_GUIDANCE_SCALE=4.0
-ENABLE_MODEL_CPU_OFFLOAD=false
-ENABLE_ATTENTION_SLICING=false
-ENABLE_VAE_TILING=false
-```
+## Рекомендации по VRAM
 
-### Preset 2: Нормальный старт для 16 GB
+### 4060 Ti 16 GB
 
 ```env
 GGUF_FILENAME=flux-2-klein-9b-Q4_K_M.gguf
 DEFAULT_WIDTH=1024
 DEFAULT_HEIGHT=1024
-DEFAULT_NUM_INFERENCE_STEPS=4
-DEFAULT_GUIDANCE_SCALE=4.0
 ```
 
-### Preset 3: Качество повыше
+Если OOM:
+
+1. Снизь разрешение до `768x768`
+2. Попробуй `Q4_0` или `Q3_K_M`
+3. Включи `ENABLE_ATTENTION_SLICING=true`
+4. Включи `ENABLE_VAE_TILING=true`
+5. Крайний случай — `ENABLE_MODEL_CPU_OFFLOAD=true`
+
+### 3090 24 GB
 
 ```env
-GGUF_FILENAME=flux-2-klein-9b-Q5_K_M.gguf
+GGUF_FILENAME=flux-2-klein-9b-Q8_0.gguf
 DEFAULT_WIDTH=1024
 DEFAULT_HEIGHT=1024
-DEFAULT_NUM_INFERENCE_STEPS=4
-DEFAULT_GUIDANCE_SCALE=4.0
 ```
 
-Если карта начнет упираться в память, откатывайся на предыдущий пресет.
+Можно пробовать `Q6_K` или `Q8_0` и разрешения выше 1024.
 
-## Что означают настройки в `.env`
+## Логи запросов
 
-### Telegram и сервис
+Все запросы пользователей сохраняются в SQLite (`data/requests.db`):
 
-- `BOT_TOKEN` — токен Telegram-бота
-- `BOT_PARSE_MODE` — формат сообщений Telegram
-- `LOG_DB_PATH` — путь до SQLite-базы
-- `LOG_LEVEL` — уровень логирования
-- `HEALTHCHECK_HOST` — адрес HTTP healthcheck
-- `HEALTHCHECK_PORT` — порт healthcheck
+- время, режим, user_id, username, промпт, file_id фото, статус, raw payload
 
-### Модель
-
-- `MODEL_ID` — базовый repo id официальной модели
-- `MODEL_BACKEND=flux2_klein_gguf` — backend для GGUF-версии `FLUX.2-klein`
-- `GGUF_REPO_ID` — repo с квантованными GGUF-файлами
-- `GGUF_FILENAME` — конкретный файл квантования
-
-### Устройство и память
-
-- `MODEL_DTYPE` — вычислительный тип, обычно `bf16`
-- `MODEL_DEVICE` — обычно `cuda`
-- `ENABLE_MODEL_CPU_OFFLOAD` — offload модели в CPU, если не хватает VRAM
-- `ENABLE_ATTENTION_SLICING` — уменьшает расход памяти, может замедлить
-- `ENABLE_VAE_SLICING` — экономия памяти на VAE
-- `ENABLE_VAE_TILING` — полезно для больших изображений
-- `ENABLE_XFORMERS` — memory efficient attention, если совместимо
-
-### Инференс
-
-- `MAX_CONCURRENT_INFERENCES` — сколько задач обрабатывать одновременно
-- `DEFAULT_WIDTH` — ширина картинки
-- `DEFAULT_HEIGHT` — высота картинки
-- `DEFAULT_NUM_INFERENCE_STEPS` — количество шагов
-- `DEFAULT_GUIDANCE_SCALE` — сила следования промпту
-- `DEFAULT_EDIT_STRENGTH` — сила изменения исходного изображения
-- `DEFAULT_SEED` — сид для воспроизводимости
-
-## Что лучше ставить сначала
-
-Для `4060 Ti 16GB`:
-
-- `GGUF_FILENAME=flux-2-klein-9b-Q4_K_M.gguf`
-- `MODEL_DTYPE=bf16`
-- `DEFAULT_WIDTH=1024`
-- `DEFAULT_HEIGHT=1024`
-- `DEFAULT_NUM_INFERENCE_STEPS=4`
-- `MAX_CONCURRENT_INFERENCES=1`
-
-Если получишь OOM:
-
-1. поставь `DEFAULT_WIDTH=768`
-2. поставь `DEFAULT_HEIGHT=768`
-3. попробуй `flux-2-klein-9b-Q4_0.gguf`
-4. включи `ENABLE_ATTENTION_SLICING=true`
-5. включи `ENABLE_VAE_TILING=true`
-6. если совсем туго, включи `ENABLE_MODEL_CPU_OFFLOAD=true`
-
-## Производительность
-
-На скорость сильнее всего влияют:
-
-- квантование
-- размер картинки
-- число шагов
-- offload
-- загрузка GPU
-
-Для первых тестов лучше не менять все сразу.
-
-Нормальный порядок:
-
-1. сначала проверить, что модель вообще заводится
-2. потом подобрать квантование
-3. потом подобрать resolution
-4. потом уже крутить attention slicing и offload
-
-## Мониторинг
-
-Посмотреть логи:
+Посмотреть последние записи:
 
 ```bash
-docker compose logs -f
-```
+# Локально
+python scripts/show_requests.py --limit 20
 
-Посмотреть состояние контейнера:
-
-```bash
-docker compose ps
-```
-
-Посмотреть загрузку GPU на хосте:
-
-```bash
-nvidia-smi -l 1
-```
-
-## Где хранятся запросы пользователей
-
-Запросы сохраняются в SQLite:
-
-- `data/requests.db`
-
-Сохраняется:
-
-- время
-- режим
-- user id
-- username
-- имя
-- промпт
-- `file_id` фото
-- статус
-- raw payload Telegram-сообщения
-
-Посмотреть последние запросы:
-
-```bash
-python3 scripts/show_requests.py --limit 20
-```
-
-Если проект запущен только через Docker:
-
-```bash
+# Через Docker
 docker compose exec image-bot python scripts/show_requests.py --limit 20
 ```
 
 ## Полезные команды
 
-Собрать и запустить:
-
 ```bash
+# Запуск
 docker compose up -d --build
-```
 
-Перезапустить после изменения `.env`:
+# Логи
+docker compose logs -f
 
-```bash
-docker compose down
-docker compose up -d
-```
+# Перезапуск после изменения .env
+docker compose down && docker compose up -d
 
-Остановить:
+# Пересборка с нуля
+docker compose build --no-cache && docker compose up -d
 
-```bash
-docker compose down
-```
+# Мониторинг GPU
+nvidia-smi -l 1
 
-Пересобрать с нуля:
-
-```bash
-docker compose down
-docker compose build --no-cache
-docker compose up -d
-```
-
-Зайти внутрь контейнера:
-
-```bash
+# Зайти в контейнер
 docker compose exec image-bot bash
 ```
 
 ## Типичные проблемы
 
-### Контейнер не видит GPU
+**Контейнер не видит GPU** — проверь `nvidia-smi` на хосте и наличие `nvidia-container-toolkit`. После установки перезапусти Docker daemon.
 
-Проверь:
+**CUDA out of memory** — снижай квантование, разрешение, включай оптимизации памяти (см. раздел VRAM).
 
-- установлен ли драйвер NVIDIA
-- работает ли `nvidia-smi`
-- установлен ли `nvidia-container-toolkit`
+**Первый запуск очень долгий** — это нормально, скачиваются веса модели. Повторные запуски используют кэш HF.
 
-Потом перезапусти Docker и контейнер.
+**Бот не отвечает** — смотри `docker compose logs -f`. Обычно: неправильный токен, ошибка загрузки модели или OOM.
 
-### CUDA out of memory
+## Структура проекта
 
-Что делать:
-
-- уменьшить `DEFAULT_WIDTH` и `DEFAULT_HEIGHT`
-- взять более легкий `GGUF_FILENAME`
-- включить `ENABLE_ATTENTION_SLICING=true`
-- включить `ENABLE_VAE_TILING=true`
-- включить `ENABLE_MODEL_CPU_OFFLOAD=true`
-
-### Первый запуск очень долгий
-
-Это нормально.
-
-На первом запуске скачиваются:
-
-- базовая модель
-- GGUF-файл квантования
-- связанные веса и компоненты pipeline
-
-Повторные запуски обычно быстрее из-за кэша Hugging Face.
-
-### Редактирование не работает как ожидается
-
-Проверь:
-
-- что ты отправил именно фото, а не стикер/документ
-- что вместе с фото есть текстовая инструкция
-- что модель догрузилась без ошибки
-
-### Бот не отвечает
-
-Смотри:
-
-```bash
-docker compose logs -f
+```
+app/
+  bot.py             # Хэндлеры Telegram, запуск бота
+  config.py          # Загрузка настроек из .env
+  image_service.py   # Загрузка моделей, инференс
+  keyboards.py       # Клавиатуры бота
+  states.py          # FSM-состояния для редактирования
+  storage.py         # Логирование запросов в SQLite
+  texts.py           # Тексты сообщений бота
+scripts/
+  show_requests.py   # Просмотр логов запросов из CLI
 ```
 
-Чаще всего причина:
+## Ссылки
 
-- неправильный токен
-- ошибка загрузки модели
-- OOM на GPU
-
-## Где смотреть код
-
-Основные файлы:
-
-- [app/bot.py](/home/knyze/images_bot/app/bot.py)
-- [app/image_service.py](/home/knyze/images_bot/app/image_service.py)
-- [app/config.py](/home/knyze/images_bot/app/config.py)
-- [docker-compose.yml](/home/knyze/images_bot/docker-compose.yml)
-- [Dockerfile](/home/knyze/images_bot/Dockerfile)
-
-## Источники модели
-
-- `FLUX.2-klein-9B`: https://huggingface.co/black-forest-labs/FLUX.2-klein-9B
-- `unsloth/FLUX.2-klein-9B-GGUF`: https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF
+- [FLUX.2-klein-9B](https://huggingface.co/black-forest-labs/FLUX.2-klein-9B)
+- [FLUX.2-klein-9B-GGUF](https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF)
+- [diffusers — Flux2](https://huggingface.co/docs/diffusers/main/en/api/pipelines/flux2)

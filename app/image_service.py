@@ -133,6 +133,12 @@ class ImageInferenceService:
         if self.settings.model_backend == "flux2_klein_gguf":
             return self._load_flux2_klein_gguf_pipeline_sync()
 
+        if self.settings.model_backend == "flux2_klein":
+            logger.info("Loading Flux2 Klein pipeline (img2img) for model %s", model_id)
+            pipeline = Flux2KleinPipeline.from_pretrained(model_id, **self._common_model_kwargs())
+            self._configure_pipeline(pipeline)
+            return pipeline
+
         logger.info("Loading image-to-image pipeline for model %s", model_id)
         pipeline = AutoPipelineForImage2Image.from_pretrained(model_id, **self._common_model_kwargs())
         self._configure_pipeline(pipeline)
@@ -157,6 +163,8 @@ class ImageInferenceService:
     async def get_image2image_pipeline(self):
         if self.settings.model_backend == "flux2_klein_gguf":
             return await self.get_flux2_klein_pipeline()
+        if self.settings.model_backend == "flux2_klein":
+            return await self.get_text2image_pipeline()
         if self._image2image_pipeline is None:
             async with self._image2image_lock:
                 if self._image2image_pipeline is None:
@@ -188,7 +196,7 @@ class ImageInferenceService:
     def _edit_sync(self, pipeline, prompt: str, image_bytes: bytes) -> InferenceResult:
         started_at = time.perf_counter()
         source_image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-        result = pipeline(
+        kwargs = dict(
             prompt=prompt,
             image=source_image,
             width=self.settings.default_width,
@@ -197,6 +205,9 @@ class ImageInferenceService:
             guidance_scale=self.settings.default_guidance_scale,
             generator=self._build_generator(),
         )
+        if self.settings.model_backend not in {"flux2_klein", "flux2_klein_gguf"}:
+            kwargs["strength"] = self.settings.default_edit_strength
+        result = pipeline(**kwargs)
         image = result.images[0]
         return InferenceResult(
             image_bytes=self._serialize_image(image),

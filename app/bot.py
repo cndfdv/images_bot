@@ -196,6 +196,11 @@ async def reject_photo_in_generation(message: Message, state: FSMContext) -> Non
         )
         return
 
+    await message.answer(
+        "Чтобы отредактировать фото, сначала выбери режим «Редактирование фото» кнопкой ниже.",
+        reply_markup=MAIN_MENU_KEYBOARD,
+    )
+
 
 @router.message(F.text)
 async def handle_text(
