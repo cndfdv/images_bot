@@ -7,7 +7,14 @@ import time
 from dataclasses import dataclass
 
 import torch
-from diffusers import AutoPipelineForImage2Image, AutoPipelineForText2Image
+from diffusers import (
+    AutoPipelineForImage2Image,
+    AutoPipelineForText2Image,
+    Flux2KleinPipeline,
+    Flux2Transformer2DModel,
+    GGUFQuantizationConfig,
+)
+from huggingface_hub import hf_hub_download
 from PIL import Image
 
 from app.config import Settings
@@ -27,8 +34,10 @@ class ImageInferenceService:
         self.settings = settings
         self._text2image_pipeline = None
         self._image2image_pipeline = None
+        self._flux2_klein_pipeline = None
         self._text2image_lock = asyncio.Lock()
         self._image2image_lock = asyncio.Lock()
+        self._flux2_klein_lock = asyncio.Lock()
         self._inference_semaphore = asyncio.Semaphore(settings.max_concurrent_inferences)
 
     def _resolve_dtype(self) -> torch.dtype:
@@ -70,13 +79,49 @@ class ImageInferenceService:
 
         pipeline.set_progress_bar_config(disable=True)
 
+    def _build_generator(self) -> torch.Generator | None:
+        if self.settings.default_seed is None:
+            return None
+        return torch.Generator(device=self.settings.model_device).manual_seed(self.settings.default_seed)
+
+    def _load_flux2_klein_gguf_pipeline_sync(self):
+        model_id = self.settings.model_id
+        gguf_repo_id = self.settings.gguf_repo_id
+        gguf_filename = self.settings.gguf_filename
+        if not model_id:
+            raise RuntimeError("MODEL_ID is not configured in .env")
+        if not gguf_repo_id or not gguf_filename:
+            raise RuntimeError("GGUF_REPO_ID and GGUF_FILENAME must be configured for flux2_klein_gguf")
+
+        logger.info("Loading FLUX.2 klein GGUF transformer %s/%s", gguf_repo_id, gguf_filename)
+        gguf_path = hf_hub_download(repo_id=gguf_repo_id, filename=gguf_filename)
+        transformer = Flux2Transformer2DModel.from_single_file(
+            gguf_path,
+            config=model_id,
+            subfolder="transformer",
+            quantization_config=GGUFQuantizationConfig(compute_dtype=self._resolve_dtype()),
+            torch_dtype=self._resolve_dtype(),
+        )
+        pipeline = Flux2KleinPipeline.from_pretrained(
+            model_id,
+            transformer=transformer,
+            torch_dtype=self._resolve_dtype(),
+        )
+        self._configure_pipeline(pipeline)
+        return pipeline
+
     def _load_text2image_pipeline_sync(self):
         model_id = self.settings.text2image_model_id or self.settings.model_id
         if not model_id:
             raise RuntimeError("TEXT2IMAGE model id is not configured in .env")
 
         logger.info("Loading text-to-image pipeline for model %s", model_id)
-        pipeline = AutoPipelineForText2Image.from_pretrained(model_id, **self._common_model_kwargs())
+        if self.settings.model_backend == "flux2_klein_gguf":
+            return self._load_flux2_klein_gguf_pipeline_sync()
+        if self.settings.model_backend == "flux2_klein":
+            pipeline = Flux2KleinPipeline.from_pretrained(model_id, **self._common_model_kwargs())
+        else:
+            pipeline = AutoPipelineForText2Image.from_pretrained(model_id, **self._common_model_kwargs())
         self._configure_pipeline(pipeline)
         return pipeline
 
@@ -85,12 +130,24 @@ class ImageInferenceService:
         if not model_id:
             raise RuntimeError("IMAGE2IMAGE model id is not configured in .env")
 
+        if self.settings.model_backend == "flux2_klein_gguf":
+            return self._load_flux2_klein_gguf_pipeline_sync()
+
         logger.info("Loading image-to-image pipeline for model %s", model_id)
         pipeline = AutoPipelineForImage2Image.from_pretrained(model_id, **self._common_model_kwargs())
         self._configure_pipeline(pipeline)
         return pipeline
 
+    async def get_flux2_klein_pipeline(self):
+        if self._flux2_klein_pipeline is None:
+            async with self._flux2_klein_lock:
+                if self._flux2_klein_pipeline is None:
+                    self._flux2_klein_pipeline = await asyncio.to_thread(self._load_flux2_klein_gguf_pipeline_sync)
+        return self._flux2_klein_pipeline
+
     async def get_text2image_pipeline(self):
+        if self.settings.model_backend == "flux2_klein_gguf":
+            return await self.get_flux2_klein_pipeline()
         if self._text2image_pipeline is None:
             async with self._text2image_lock:
                 if self._text2image_pipeline is None:
@@ -98,6 +155,8 @@ class ImageInferenceService:
         return self._text2image_pipeline
 
     async def get_image2image_pipeline(self):
+        if self.settings.model_backend == "flux2_klein_gguf":
+            return await self.get_flux2_klein_pipeline()
         if self._image2image_pipeline is None:
             async with self._image2image_lock:
                 if self._image2image_pipeline is None:
@@ -117,6 +176,7 @@ class ImageInferenceService:
             height=self.settings.default_height,
             num_inference_steps=self.settings.default_num_inference_steps,
             guidance_scale=self.settings.default_guidance_scale,
+            generator=self._build_generator(),
         )
         image = result.images[0]
         return InferenceResult(
@@ -131,9 +191,11 @@ class ImageInferenceService:
         result = pipeline(
             prompt=prompt,
             image=source_image,
-            strength=self.settings.default_edit_strength,
+            width=self.settings.default_width,
+            height=self.settings.default_height,
             num_inference_steps=self.settings.default_num_inference_steps,
             guidance_scale=self.settings.default_guidance_scale,
+            generator=self._build_generator(),
         )
         image = result.images[0]
         return InferenceResult(
@@ -151,4 +213,3 @@ class ImageInferenceService:
         async with self._inference_semaphore:
             pipeline = await self.get_image2image_pipeline()
             return await asyncio.to_thread(self._edit_sync, pipeline, prompt, image_bytes)
-

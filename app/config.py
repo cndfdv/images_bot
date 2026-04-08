@@ -25,6 +25,9 @@ class Settings:
     model_id: str
     text2image_model_id: str | None
     image2image_model_id: str | None
+    model_backend: str
+    gguf_repo_id: str | None
+    gguf_filename: str | None
     model_revision: str | None
     model_variant: str | None
     model_dtype: str
@@ -40,6 +43,7 @@ class Settings:
     default_num_inference_steps: int
     default_guidance_scale: float
     default_edit_strength: float
+    default_seed: int | None
 
 
 def load_settings() -> Settings:
@@ -59,6 +63,9 @@ def load_settings() -> Settings:
         model_id=os.getenv("MODEL_ID", "").strip(),
         text2image_model_id=os.getenv("TEXT2IMAGE_MODEL_ID", "").strip() or None,
         image2image_model_id=os.getenv("IMAGE2IMAGE_MODEL_ID", "").strip() or None,
+        model_backend=os.getenv("MODEL_BACKEND", "auto").strip().lower(),
+        gguf_repo_id=os.getenv("GGUF_REPO_ID", "").strip() or None,
+        gguf_filename=os.getenv("GGUF_FILENAME", "").strip() or None,
         model_revision=os.getenv("MODEL_REVISION", "").strip() or None,
         model_variant=os.getenv("MODEL_VARIANT", "").strip() or None,
         model_dtype=os.getenv("MODEL_DTYPE", "bf16").strip().lower(),
@@ -71,9 +78,10 @@ def load_settings() -> Settings:
         max_concurrent_inferences=int(os.getenv("MAX_CONCURRENT_INFERENCES", "1")),
         default_width=int(os.getenv("DEFAULT_WIDTH", "1024")),
         default_height=int(os.getenv("DEFAULT_HEIGHT", "1024")),
-        default_num_inference_steps=int(os.getenv("DEFAULT_NUM_INFERENCE_STEPS", "20")),
-        default_guidance_scale=float(os.getenv("DEFAULT_GUIDANCE_SCALE", "3.5")),
+        default_num_inference_steps=int(os.getenv("DEFAULT_NUM_INFERENCE_STEPS", "4")),
+        default_guidance_scale=float(os.getenv("DEFAULT_GUIDANCE_SCALE", "4.0")),
         default_edit_strength=float(os.getenv("DEFAULT_EDIT_STRENGTH", "0.75")),
+        default_seed=int(os.getenv("DEFAULT_SEED", "0")) if os.getenv("DEFAULT_SEED") else None,
     )
 
 
