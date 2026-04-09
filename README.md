@@ -36,7 +36,9 @@ docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
 cp .env.example .env
 ```
 
-Открой `.env` и вставь токен в `BOT_TOKEN`.
+Открой `.env` и вставь:
+- `BOT_TOKEN` — токен от BotFather
+- `HF_TOKEN` — токен Hugging Face (обязателен для `black-forest-labs/FLUX.2-klein-9B` и других закрытых моделей). Создать можно на [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens), доступ к модели принять на её странице.
 
 ### 3. Запусти
 
@@ -80,6 +82,7 @@ docker compose exec image-bot python -c "import torch; print(torch.cuda.is_avail
 | Переменная | По умолчанию | Описание |
 |---|---|---|
 | `BOT_TOKEN` | — | **Обязательно.** Токен Telegram-бота от BotFather |
+| `HF_TOKEN` | — | **Обязательно для закрытых моделей** (например FLUX.2-klein). Токен Hugging Face из [settings/tokens](https://huggingface.co/settings/tokens) |
 | `BOT_PARSE_MODE` | `HTML` | Формат разметки сообщений бота (`HTML` или `Markdown`) |
 | `LOG_DB_PATH` | `data/requests.db` | Путь к SQLite-базе с логами запросов |
 | `LOG_LEVEL` | `INFO` | Уровень логирования (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |

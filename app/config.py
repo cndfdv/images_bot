@@ -44,6 +44,7 @@ class Settings:
     default_guidance_scale: float
     default_edit_strength: float
     default_seed: int | None
+    hf_token: str | None
 
 
 def load_settings() -> Settings:
@@ -82,6 +83,7 @@ def load_settings() -> Settings:
         default_guidance_scale=float(os.getenv("DEFAULT_GUIDANCE_SCALE", "4.0")),
         default_edit_strength=float(os.getenv("DEFAULT_EDIT_STRENGTH", "0.75")),
         default_seed=int(os.getenv("DEFAULT_SEED", "0")) if os.getenv("DEFAULT_SEED") else None,
+        hf_token=os.getenv("HF_TOKEN", "").strip() or None,
     )
 
 

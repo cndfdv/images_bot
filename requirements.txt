@@ -2,7 +2,7 @@ aiogram==3.20.0.post0
 aiosqlite==0.21.0
 aiohttp==3.11.18
 accelerate==1.6.0
-diffusers==0.34.0
+diffusers
 gguf==0.17.1
 pillow==11.2.1
 python-dotenv==1.1.0

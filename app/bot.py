@@ -32,6 +32,13 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 
+def _safe_dump(message: Message) -> dict:
+    try:
+        return message.model_dump(mode="json")
+    except Exception:
+        return {}
+
+
 def _extract_photo_file_id(message: Message) -> str | None:
     if not message.photo:
         return None
@@ -54,7 +61,7 @@ async def _log_request(
             full_name=message.from_user.full_name,
             prompt_text=prompt_text,
             photo_file_id=photo_file_id,
-            raw_payload=message.model_dump(mode="json"),
+            raw_payload=_safe_dump(message),
             status=status,
         )
     )

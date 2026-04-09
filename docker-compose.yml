@@ -10,8 +10,7 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - ./data:/app/data
-    ports:
-      - "8080:8080"
+    network_mode: host
     deploy:
       resources:
         reservations:
