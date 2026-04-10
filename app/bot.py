@@ -5,15 +5,15 @@ import logging
 from contextlib import suppress
 from io import BytesIO
 
-from aiohttp import web
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, Message
 from aiogram.utils.chat_action import ChatActionSender
+from aiohttp import web
 
-from app.config import Settings, load_settings, setup_logging
+from app.config import load_settings, setup_logging
 from app.image_service import ImageInferenceService
 from app.keyboards import MAIN_MENU_KEYBOARD
 from app.states import EditPhotoStates
@@ -120,10 +120,14 @@ async def collect_edit_assets(
     if message.caption:
         prompt_text = message.caption.strip()
 
-    await state.update_data(prompt_text=prompt_text, photo_file_id=photo_file_id, photo_bytes=photo_bytes)
+    await state.update_data(
+        prompt_text=prompt_text, photo_file_id=photo_file_id, photo_bytes=photo_bytes
+    )
 
     if prompt_text and photo_file_id and photo_bytes:
-        progress_message = await message.answer(EDIT_PROGRESS_TEXT, reply_markup=MAIN_MENU_KEYBOARD)
+        progress_message = await message.answer(
+            EDIT_PROGRESS_TEXT, reply_markup=MAIN_MENU_KEYBOARD
+        )
         await _log_request(
             request_logger=request_logger,
             message=message,
@@ -134,7 +138,9 @@ async def collect_edit_assets(
         )
         try:
             async with ChatActionSender.upload_photo(bot=bot, chat_id=message.chat.id):
-                result = await image_service.edit(prompt=prompt_text, image_bytes=photo_bytes)
+                result = await image_service.edit(
+                    prompt=prompt_text, image_bytes=photo_bytes
+                )
         except Exception:
             logger.exception("Image editing failed")
             await _log_request(
@@ -162,12 +168,6 @@ async def collect_edit_assets(
         await progress_message.delete()
         await message.answer_photo(
             photo=BufferedInputFile(result.image_bytes, filename="edited.png"),
-            caption=(
-                "<b>Готово.</b>\n"
-                f"Модель: <code>{result.model_id}</code>\n"
-                f"Время: <code>{result.elapsed_seconds:.2f} c</code>\n"
-                f"Инструкция: <code>{prompt_text}</code>"
-            ),
             reply_markup=MAIN_MENU_KEYBOARD,
         )
         return
@@ -187,8 +187,7 @@ async def collect_edit_assets(
         status="waiting_for_missing_parts",
     )
     await message.answer(
-        "<b>Промежуточно сохранил.</b>\n"
-        f"Сейчас жду: {', '.join(missing_parts)}.",
+        f"<b>Промежуточно сохранил.</b>\nСейчас жду: {', '.join(missing_parts)}.",
         reply_markup=MAIN_MENU_KEYBOARD,
     )
 
@@ -222,7 +221,9 @@ async def handle_text(
     data = await state.get_data()
     if data.get("mode") == "generate":
         prompt_text = message.text.strip()
-        progress_message = await message.answer(GENERATION_PROGRESS_TEXT, reply_markup=MAIN_MENU_KEYBOARD)
+        progress_message = await message.answer(
+            GENERATION_PROGRESS_TEXT, reply_markup=MAIN_MENU_KEYBOARD
+        )
         await _log_request(
             request_logger=request_logger,
             message=message,
@@ -232,7 +233,9 @@ async def handle_text(
             status="started",
         )
         try:
-            async with ChatActionSender.upload_photo(bot=message.bot, chat_id=message.chat.id):
+            async with ChatActionSender.upload_photo(
+                bot=message.bot, chat_id=message.chat.id
+            ):
                 result = await image_service.generate(prompt_text)
         except Exception:
             logger.exception("Image generation failed")
@@ -314,7 +317,9 @@ async def run() -> None:
     app = await healthcheck_app()
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, host=settings.healthcheck_host, port=settings.healthcheck_port)
+    site = web.TCPSite(
+        runner, host=settings.healthcheck_host, port=settings.healthcheck_port
+    )
     await site.start()
     logger.info(
         "Healthcheck server started on %s:%s",

@@ -10,6 +10,7 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - ./data:/app/data
+      - hf_cache:/root/.cache/huggingface
     network_mode: host
     deploy:
       resources:
@@ -18,3 +19,6 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+volumes:
+  hf_cache:

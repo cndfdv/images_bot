@@ -38,7 +38,9 @@ class ImageInferenceService:
         self._text2image_lock = asyncio.Lock()
         self._image2image_lock = asyncio.Lock()
         self._flux2_klein_lock = asyncio.Lock()
-        self._inference_semaphore = asyncio.Semaphore(settings.max_concurrent_inferences)
+        self._inference_semaphore = asyncio.Semaphore(
+            settings.max_concurrent_inferences
+        )
 
     def _resolve_dtype(self) -> torch.dtype:
         mapping = {
@@ -60,7 +62,10 @@ class ImageInferenceService:
         return kwargs
 
     def _configure_pipeline(self, pipeline) -> None:
-        if self.settings.enable_model_cpu_offload and self.settings.model_device == "cuda":
+        if (
+            self.settings.enable_model_cpu_offload
+            and self.settings.model_device == "cuda"
+        ):
             pipeline.enable_model_cpu_offload()
         else:
             pipeline.to(self.settings.model_device)
@@ -71,7 +76,9 @@ class ImageInferenceService:
             pipeline.enable_vae_slicing()
         if self.settings.enable_vae_tiling and hasattr(pipeline, "enable_vae_tiling"):
             pipeline.enable_vae_tiling()
-        if self.settings.enable_xformers and hasattr(pipeline, "enable_xformers_memory_efficient_attention"):
+        if self.settings.enable_xformers and hasattr(
+            pipeline, "enable_xformers_memory_efficient_attention"
+        ):
             try:
                 pipeline.enable_xformers_memory_efficient_attention()
             except Exception:
@@ -82,30 +89,43 @@ class ImageInferenceService:
     def _build_generator(self) -> torch.Generator | None:
         if self.settings.default_seed is None:
             return None
-        return torch.Generator(device=self.settings.model_device).manual_seed(self.settings.default_seed)
+        return torch.Generator(device=self.settings.model_device).manual_seed(
+            self.settings.default_seed
+        )
 
     def _load_flux2_klein_gguf_pipeline_sync(self):
         model_id = self.settings.model_id
         gguf_repo_id = self.settings.gguf_repo_id
         gguf_filename = self.settings.gguf_filename
+        hf_token = self.settings.hf_token
         if not model_id:
             raise RuntimeError("MODEL_ID is not configured in .env")
         if not gguf_repo_id or not gguf_filename:
-            raise RuntimeError("GGUF_REPO_ID and GGUF_FILENAME must be configured for flux2_klein_gguf")
+            raise RuntimeError(
+                "GGUF_REPO_ID and GGUF_FILENAME must be configured for flux2_klein_gguf"
+            )
 
-        logger.info("Loading FLUX.2 klein GGUF transformer %s/%s", gguf_repo_id, gguf_filename)
-        gguf_path = hf_hub_download(repo_id=gguf_repo_id, filename=gguf_filename)
+        logger.info(
+            "Loading FLUX.2 klein GGUF transformer %s/%s", gguf_repo_id, gguf_filename
+        )
+        gguf_path = hf_hub_download(
+            repo_id=gguf_repo_id, filename=gguf_filename, token=hf_token
+        )
         transformer = Flux2Transformer2DModel.from_single_file(
             gguf_path,
             config=model_id,
             subfolder="transformer",
-            quantization_config=GGUFQuantizationConfig(compute_dtype=self._resolve_dtype()),
+            quantization_config=GGUFQuantizationConfig(
+                compute_dtype=self._resolve_dtype()
+            ),
             torch_dtype=self._resolve_dtype(),
+            token=hf_token,
         )
         pipeline = Flux2KleinPipeline.from_pretrained(
             model_id,
             transformer=transformer,
             torch_dtype=self._resolve_dtype(),
+            token=hf_token,
         )
         self._configure_pipeline(pipeline)
         return pipeline
@@ -119,9 +139,13 @@ class ImageInferenceService:
         if self.settings.model_backend == "flux2_klein_gguf":
             return self._load_flux2_klein_gguf_pipeline_sync()
         if self.settings.model_backend == "flux2_klein":
-            pipeline = Flux2KleinPipeline.from_pretrained(model_id, **self._common_model_kwargs())
+            pipeline = Flux2KleinPipeline.from_pretrained(
+                model_id, token=self.settings.hf_token, **self._common_model_kwargs()
+            )
         else:
-            pipeline = AutoPipelineForText2Image.from_pretrained(model_id, **self._common_model_kwargs())
+            pipeline = AutoPipelineForText2Image.from_pretrained(
+                model_id, token=self.settings.hf_token, **self._common_model_kwargs()
+            )
         self._configure_pipeline(pipeline)
         return pipeline
 
@@ -135,12 +159,16 @@ class ImageInferenceService:
 
         if self.settings.model_backend == "flux2_klein":
             logger.info("Loading Flux2 Klein pipeline (img2img) for model %s", model_id)
-            pipeline = Flux2KleinPipeline.from_pretrained(model_id, **self._common_model_kwargs())
+            pipeline = Flux2KleinPipeline.from_pretrained(
+                model_id, token=self.settings.hf_token, **self._common_model_kwargs()
+            )
             self._configure_pipeline(pipeline)
             return pipeline
 
         logger.info("Loading image-to-image pipeline for model %s", model_id)
-        pipeline = AutoPipelineForImage2Image.from_pretrained(model_id, **self._common_model_kwargs())
+        pipeline = AutoPipelineForImage2Image.from_pretrained(
+            model_id, token=self.settings.hf_token, **self._common_model_kwargs()
+        )
         self._configure_pipeline(pipeline)
         return pipeline
 
@@ -148,7 +176,9 @@ class ImageInferenceService:
         if self._flux2_klein_pipeline is None:
             async with self._flux2_klein_lock:
                 if self._flux2_klein_pipeline is None:
-                    self._flux2_klein_pipeline = await asyncio.to_thread(self._load_flux2_klein_gguf_pipeline_sync)
+                    self._flux2_klein_pipeline = await asyncio.to_thread(
+                        self._load_flux2_klein_gguf_pipeline_sync
+                    )
         return self._flux2_klein_pipeline
 
     async def get_text2image_pipeline(self):
@@ -157,7 +187,9 @@ class ImageInferenceService:
         if self._text2image_pipeline is None:
             async with self._text2image_lock:
                 if self._text2image_pipeline is None:
-                    self._text2image_pipeline = await asyncio.to_thread(self._load_text2image_pipeline_sync)
+                    self._text2image_pipeline = await asyncio.to_thread(
+                        self._load_text2image_pipeline_sync
+                    )
         return self._text2image_pipeline
 
     async def get_image2image_pipeline(self):
@@ -168,7 +200,9 @@ class ImageInferenceService:
         if self._image2image_pipeline is None:
             async with self._image2image_lock:
                 if self._image2image_pipeline is None:
-                    self._image2image_pipeline = await asyncio.to_thread(self._load_image2image_pipeline_sync)
+                    self._image2image_pipeline = await asyncio.to_thread(
+                        self._load_image2image_pipeline_sync
+                    )
         return self._image2image_pipeline
 
     def _serialize_image(self, image: Image.Image) -> bytes:
@@ -223,4 +257,6 @@ class ImageInferenceService:
     async def edit(self, prompt: str, image_bytes: bytes) -> InferenceResult:
         async with self._inference_semaphore:
             pipeline = await self.get_image2image_pipeline()
-            return await asyncio.to_thread(self._edit_sync, pipeline, prompt, image_bytes)
+            return await asyncio.to_thread(
+                self._edit_sync, pipeline, prompt, image_bytes
+            )

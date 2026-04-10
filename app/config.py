@@ -82,7 +82,9 @@ def load_settings() -> Settings:
         default_num_inference_steps=int(os.getenv("DEFAULT_NUM_INFERENCE_STEPS", "4")),
         default_guidance_scale=float(os.getenv("DEFAULT_GUIDANCE_SCALE", "4.0")),
         default_edit_strength=float(os.getenv("DEFAULT_EDIT_STRENGTH", "0.75")),
-        default_seed=int(os.getenv("DEFAULT_SEED", "0")) if os.getenv("DEFAULT_SEED") else None,
+        default_seed=int(os.getenv("DEFAULT_SEED", "0"))
+        if os.getenv("DEFAULT_SEED")
+        else None,
         hf_token=os.getenv("HF_TOKEN", "").strip() or None,
     )
 

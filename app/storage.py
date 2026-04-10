@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -93,4 +93,3 @@ class RequestLogger:
             ) as cursor:
                 rows = await cursor.fetchall()
         return [dict(row) for row in rows]
-
