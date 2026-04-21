@@ -263,12 +263,6 @@ async def handle_text(
         await progress_message.delete()
         await message.answer_photo(
             photo=BufferedInputFile(result.image_bytes, filename="generated.png"),
-            caption=(
-                "<b>Готово.</b>\n"
-                f"Модель: <code>{result.model_id}</code>\n"
-                f"Время: <code>{result.elapsed_seconds:.2f} c</code>\n"
-                f"Промпт: <code>{prompt_text}</code>"
-            ),
             reply_markup=MAIN_MENU_KEYBOARD,
         )
         return
